@@ -34,7 +34,7 @@ Other scripts:
 | `npm run typecheck` | Type-check the main process and the UI |
 | `npm run drive` | Launch the built app under Playwright and accept test commands over HTTP (see `scripts/drive.mjs`) |
 | `npm run headless -- <command>` | Run this machine as a remote machine without Electron or a window (see "Headless remote machine" below) |
-| `npm test` | Protocol, control and security tests of remote orchestration and of the Mobile UI phone preview, loop tests, and Images tests (`test/`), under plain Node |
+| `npm test` | Protocol, control and security tests of remote orchestration and of the Mobile UI phone preview, loop tests, working-agent tests, and Images tests (`test/`), under plain Node |
 
 `npm run dev` and `npm start` go through `scripts/run.mjs`, which clears `ELECTRON_RUN_AS_NODE`.
 VS Code and other Electron-based tools export that variable to the processes they spawn, and it
@@ -46,6 +46,8 @@ The app keeps its projects, sessions and transcripts in Electron's userData fold
 `SYMPHONY_MACHINE_NAME` overrides the machine name remote orchestration shows, and
 `SYMPHONY_REMOTE_LOOPBACK=1` keeps remote orchestration on 127.0.0.1 without mDNS, so two instances
 on one machine can be tested without touching the network or the firewall.
+`SYMPHONY_AGENTS_DIR` moves the folders made for working agents (default `~/symphony-agents`), and
+`SYMPHONY_TELEGRAM_API` replaces `https://api.telegram.org`, for a stand-in server in tests.
 
 ## Using it
 
@@ -54,6 +56,7 @@ on one machine can be tested without touching the network or the firewall.
 | Find your way around | The sidebar lists the workspaces (click one to switch, + to add one) and the machines. The main area lists the selected workspace: its sticky notes, then each project with its sessions newest first, then its loops. Each workspace shows how many sessions it has, and in orange how many wait for you |
 | Rename a workspace | The pencil that appears when you hover a workspace in the sidebar, or double-click it. Enter saves, Escape cancels |
 | Add a project | The folder button under This PC in the sidebar lets you pick a folder (under a remote machine, one of the folders it shares), or drop a folder onto the window. It joins the selected workspace |
+| Add a working agent | The agent button under a machine in the sidebar: give it a name, a role and a model, then connect its Telegram bot (see Working agents below) |
 | Open a terminal | The terminal button on a project's header opens PowerShell in that folder; the one under a machine in the sidebar (This PC, or a remote machine that allows terminals) opens it in that machine's home folder. Each click opens another floating terminal; closing one ends its shell |
 | Minimize a window | The − in its header. It waits as a chip at the bottom of the list (click to restore); a minimized terminal or session keeps running |
 | Check Claude usage | The meter at the bottom of the sidebar shows the 5-hour, weekly and weekly-per-model (Fable) windows as bars; click it for exact percentages and reset times |
@@ -87,6 +90,7 @@ How to read the list without reading text:
 | Solid orange diamond, one damped shake | Needs your approval |
 | Outline, dimmed row | Finished |
 | Dashed circle | The `/optimize-prompt` step of the pipeline |
+| A face | A working agent: eyes closed while it sleeps, open while it works |
 | Circle with a slash, dashed machine tag | The machine is offline, asleep or quit (see Remote machines) |
 
 A project takes the most urgent state of its sessions, and a session takes the state of its
@@ -106,6 +110,49 @@ them), and the images go with the optimized prompt to the new session. Images la
 1568 px on the long edge, the size Claude works at, are scaled down before sending; the transcript
 keeps small thumbnails. If the optimize session fails, its
 row stays so you can open it.
+
+## Working agents
+
+A working agent is a project that wakes by itself. It has a name, a role in your words, a model, a
+schedule and its own Telegram bot; otherwise its sessions are sessions like any other. It works only
+while its machine is on and Symphony is running there.
+
+**Make one.** The agent button under a machine opens the editor. Start from one of the four roles or
+write your own, pick a model, and optionally a folder to work in (without one it gets a new folder
+under `~/symphony-agents`, where it may edit files without asking). It joins the selected workspace.
+
+**Connect Telegram.** Each agent needs its own bot, because the bot is what carries its name.
+
+1. For the first agent, open [@BotFather](https://t.me/BotFather), send `/newbot`, and paste the token
+   into the editor.
+2. Scan the QR code (or **Open in Telegram**) and press Start. The bot now talks only to you, in that
+   private chat; everybody else is ignored.
+3. Further agents can skip BotFather: **Create its bot** lets a connected agent's bot create the new
+   one, and you only confirm it in Telegram.
+
+**What wakes it**
+
+| Event | What happens |
+|---|---|
+| A Telegram message (text, photos, files) | It works on it and its answer is sent to you. Messages that arrive while it works get 👀 and are handed over together afterwards |
+| Its schedule | It runs the note of that entry, and writes to you only if it has something to say. A wake missed while Symphony was closed runs once at the next start |
+| A message on the agent board | It reads it and answers there if needed. Agents on one machine know each other's names and roles. An exchange between agents stops waking them after 20 messages, so two agents cannot keep each other busy forever |
+| You, in the window | **Message** opens its main chat, where all of the above arrives. Right-click the header for a separate session |
+
+The agent can send you messages, images, videos, GIFs and files, and change its own schedule ("remind
+me tomorrow at 9"). It keeps what it should remember in `NOTES.md` in its folder.
+
+Permission prompts and questions of a turn that did not start in the window come to Telegram as
+buttons; a question can also be answered in words. **Work without asking** allows the prompts instead,
+except those your own ask rules force. In Telegram, `/status` says what it is doing and what is
+scheduled, `/stop` stops it, and `/new` starts a fresh conversation.
+
+On the header: the bell wakes it now, pause takes its bot offline and holds everything, the pencil
+edits it. The two speech bubbles under a machine open the agent board, where you can post too.
+
+Bot tokens are sealed with the OS keychain in `agents.json` in the userData folder and never reach the
+window. Telegram bot chats are not end-to-end encrypted: Telegram can read what you and your agents
+write.
 
 ## Loops
 
@@ -414,6 +461,9 @@ with your own environment, so a `claude` you run there yourself is not covered.
 | Images: the key | Saved per machine, sealed with the OS keychain (`safeStorage`, like the device key), and only its last four characters leave the core. `GEMINI_API_KEY` or `GOOGLE_API_KEY` is used when none is saved | The key is a billing credential. It never enters the window's state, a snapshot or the audit log (which records tool method names only), and Gemini checks it before it is saved. A key saved in the panel wins over the environment, so a key can be replaced without restarting. |
 | Images: cut-outs and stickers | Made in the window, in a Web Worker, from the generated image; the core stores only what Gemini returned | Electron's main process has no image codec that works headless, while the window decodes any format and encodes PNG. The Icon Generator's numpy/scipy steps are ported to plain TypeScript over pixel arrays, so they are tested under Node. Switching to the sticker or another download size needs no new image. |
 | Images: restarts | Images left unfinished show as stopped; nothing is made again on its own | Each image costs money, so the person decides what to make again. |
+| Agents: Telegram | One bot per agent, long polling from the main process, paired by a one-time link | A bot is the only way to give each agent its own name and chat. Polling needs no public address, and the link proves the chat is yours without typing an ID. |
+| Agents: one main session | Every event goes to it, and events that arrive while it works wait and arrive as one turn | The agent remembers what you said an hour ago, and two turns never edit the same folder at once. |
+| Agents: scheduled turns | Silent unless the agent uses its tool to write to you; failures are reported | A watcher that says "nothing new" every three hours gets muted. |
 
 ## Code map
 
@@ -429,6 +479,8 @@ with your own environment, so a `claude` you run there yourself is not covered.
 | `src/main/github.ts` | gh accounts, per-session identity, in-app device login |
 | `src/main/terminals.ts` | One pseudo-terminal per terminal panel |
 | `src/main/loops.ts` | Loops: the step graph and its folders, running steps, the `loop_route` tool, human decisions, pauses, loading loops saved as chains |
+| `src/main/agents/` | Working agents: `index.ts` (events, turns, schedule, pairing), `telegram.ts` (the Bot API), `asks.ts` (prompts and questions as buttons), `board.ts` (the agent board), `tools.ts` (the role prompt and the agent's own tools), `format.ts` (markdown for Telegram) |
+| `src/shared/schedule.ts` | When an agent wakes, for the core and the window |
 | `src/main/core.ts` | `SymphonyCore`: the services and every request, without the window; any number of event listeners; read-only enforcement for a controlled machine |
 | `src/main/index.ts` | Window and IPC; every request goes through remote orchestration |
 | `src/main/remote/` | Remote orchestration: `orchestrator.ts` (listener, pairing, routing, merging), `link.ts` (remote side: dialing out, serving the core, read-only control, shared folders, audit), `mirror.ts` (a remote machine's state as the orchestrator sees it), `server.ts` (request ids, sequence numbers), `wire.ts` (frames, ping, silence), `identity.ts` (certificate, pairing code), `mdns.ts`, `settings.ts` |
@@ -443,6 +495,7 @@ with your own environment, so a `claude` you run there yourself is not covered.
 | `src/renderer/src/components/TerminalPanel.tsx` | Floating terminal (xterm.js) |
 | `src/renderer/src/components/UsagePanel.tsx` | Usage bars and reset times |
 | `src/renderer/src/components/LoopPanel.tsx` | Loop editor (the graph of steps and folders), running view, human review card, history |
+| `src/renderer/src/components/WorkerPanel.tsx`, `BoardPanel.tsx` | Agent editor (role, schedule, Telegram), agent board |
 | `src/main/tools.ts` | The tool registry for the main process: each tool's core in the core (`ToolManager`), its local part on the window's machine (`LocalTools`) |
 | `src/renderer/src/tools.ts`, `components/ToolMenu.tsx` | The tool registry for the window, the dock's tools menu, the tool panel, the machine picker tools use |
 | `src/tools/<id>/` | One tool each, with its own README: [Mobile UI](src/tools/mobile-ui/README.md), [Images](src/tools/images/README.md) |
@@ -451,7 +504,7 @@ with your own environment, so a `claude` you run there yourself is not covered.
 | `src/headless/` | The headless remote machine: `index.ts` (command line, core and link without a window), `electron.ts` (plain-Node stand-in for the Electron APIs the remote path uses); built and run by `scripts/headless.mjs` |
 | `scripts/drive.mjs` | Test driver: Playwright `_electron` behind a small HTTP command server |
 | `src/renderer/src/components/RemotePanel.tsx`, `MachinePanels.tsx`, `NeedsYou.tsx`, `ControlBanner.tsx` | Remote-machines panel, pairing and folder browser, the Needs you list, the read-only banner |
-| `scripts/test.mjs`, `test/` | Remote-orchestration tests (an orchestrator and a remote machine in one Node process over TLS on 127.0.0.1), loop tests, Mobile UI preview tests, Images tests (processing, zip, prompt, and the core against a stand-in Gemini) |
+| `scripts/test.mjs`, `test/` | Remote-orchestration tests (an orchestrator and a remote machine in one Node process over TLS on 127.0.0.1), loop tests, working-agent tests (against a stand-in Telegram), Mobile UI preview tests, Images tests (processing, zip, prompt, and the core against a stand-in Gemini) |
 
 ## What was verified on Windows
 
@@ -603,6 +656,7 @@ All of this lives in `src/main/platform.ts` unless noted.
 
 ## Known limitations
 
+- Telegram lets a bot fetch files up to 20 MB and send files up to 50 MB.
 - The cost shown at the end of each turn is the session's running total, as the SDK reports it.
 - Every MCP check starts Claude Code and connects all configured servers for a few seconds. Symphony
   still discovers skills and MCP servers in the background; the window no longer lists them.

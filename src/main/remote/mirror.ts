@@ -266,6 +266,7 @@ export class MachineMirror {
         return { type: 'config', skills: e.skills.map((k) => this.skill(k)), mcp: e.mcp.map((m) => this.mcp(m)), machineId: this.id }
       case 'login':
       case 'tool':
+      case 'board':
         return { ...e, machineId: this.id }
       case 'term':
       case 'termExit':

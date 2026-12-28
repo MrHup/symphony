@@ -11,6 +11,8 @@ import { RemotePanel } from './components/RemotePanel'
 import { TerminalPanel } from './components/TerminalPanel'
 import { ToolMenu, ToolPanel } from './components/ToolMenu'
 import { UsagePanel } from './components/UsagePanel'
+import { BoardPanel } from './components/BoardPanel'
+import { WorkerPanel } from './components/WorkerPanel'
 import { LoopPanel } from './components/LoopPanel'
 import { SessionList } from './components/SessionList'
 import { AgentPanel, SessionPanel } from './components/SessionView'
@@ -81,6 +83,10 @@ function PanelFor({ panel }: { panel: Panel }) {
       return <NeedsYouPanel panel={panel} />
     case 'tool':
       return <ToolPanel panel={panel} />
+    case 'worker':
+      return <WorkerPanel panel={panel} />
+    case 'board':
+      return <BoardPanel panel={panel} />
   }
 }
 

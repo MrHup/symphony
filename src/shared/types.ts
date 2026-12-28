@@ -15,6 +15,85 @@ export interface Project {
   position: Point
   /** The remote machine that owns it; unset means this machine. */
   machineId?: string
+  /** Set on a working agent: a project with a role that wakes by itself (src/main/agents). */
+  worker?: WorkerInfo
+}
+
+// ---------- working agents ----------
+// "Worker" in code, because AgentInfo below is a subagent of a session.
+
+/** When a working agent wakes. `daily` without days is every day; days count from Sunday (0). */
+export type WakeRule = { kind: 'once'; at: number } | { kind: 'daily'; time: string; days?: number[] } | { kind: 'every'; minutes: number }
+
+export interface Wake {
+  id: string
+  rule: WakeRule
+  /** What the agent does when it wakes. */
+  note: string
+  /** A one-time wake is removed once it has fired. */
+  next: number
+  /** Who set it: you, or the agent for itself. */
+  by: 'user' | 'agent'
+}
+
+/**
+ * off: no bot. connecting: checking the bot. creating: waiting for you to create the bot in
+ * Telegram (`link`). unpaired: the bot runs and waits for you to open `link`. online: paired with
+ * you. error: see `error`; the connection is retried unless the token was refused.
+ */
+export type WorkerTelegramState = 'off' | 'connecting' | 'creating' | 'unpaired' | 'online' | 'error'
+
+/** An agent's bot as the window sees it. The token never leaves the main process. */
+export interface WorkerTelegram {
+  state: WorkerTelegramState
+  /** The bot's @username, without the @. */
+  bot?: string
+  /** The Telegram name of the person it is paired with. */
+  owner?: string
+  link?: string
+  error?: string
+}
+
+export interface WorkerInfo {
+  /** Its role and standing instructions, in your words. */
+  role: string
+  model: string
+  effort?: EffortLevel
+  wakes: Wake[]
+  /** Its bot is offline, its schedule on hold, and board messages do not wake it. */
+  paused: boolean
+  /** Permission prompts in its sessions are allowed without asking. */
+  autonomous: boolean
+  /** The session its events go to. Unset until the first one, or after you removed it. */
+  sessionId?: string
+  telegram: WorkerTelegram
+}
+
+/**
+ * What the agent editor sends. The agent may change its own schedule while the editor is open, so
+ * wakes are added (no id), changed (by id) or removed one by one, never replaced as a list.
+ */
+export interface WorkerDraft extends Pick<WorkerInfo, 'role' | 'model' | 'effort' | 'autonomous'> {
+  name: string
+  wakes: (Pick<Wake, 'rule' | 'note'> & { id?: string })[]
+  removedWakes?: string[]
+  /** Only when creating: an existing folder to work in. Unset: Symphony makes one for the agent. */
+  folder?: string
+}
+
+export const WORKER_NAME_MAX = 40
+
+/** A message on a machine's agent board. */
+export interface BoardPost {
+  id: string
+  at: number
+  /** `id` is null when you wrote it. */
+  from: { id: string | null; name: string }
+  /** Null: every agent. A null `id` is you. */
+  to: { id: string | null; name: string } | null
+  text: string
+  /** The exchange it belongs to: agents answering each other share one, and it can only grow so long. */
+  chain: string
 }
 
 /** The colors a machine can pick for its nodes' glyphs (`.accent-*` in styles.css). */
@@ -590,6 +669,8 @@ export type MainEvent =
   | { type: 'workspaces'; workspaces: WorkspaceState }
   /** A tool's state on one machine (this one when machineId is unset). */
   | { type: 'tool'; tool: string; state: unknown; machineId?: string }
+  /** A new message on a machine's agent board (this one's when machineId is unset). */
+  | { type: 'board'; post: BoardPost; machineId?: string }
 
 export const USER_HUB_ID = 'hub:user'
 

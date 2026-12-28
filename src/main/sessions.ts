@@ -108,6 +108,8 @@ interface Runtime {
   /** Kept so a resumed process gets the same extra tools and folders. */
   tools?: SessionTools
   dirs?: string[]
+  /** The process runs with settings that have changed since; the next turn opens a new one. */
+  stale?: boolean
   /** Resolves true once the process is confirmed to run on the Claude subscription; messages wait for it. */
   ready?: Promise<boolean>
   onResult?: (text: string, isError: boolean) => void
@@ -140,6 +142,14 @@ export interface StartOptions {
 export interface SessionTools {
   mcpServers: Record<string, McpServerConfig>
   allowedTools: string[]
+}
+
+/** What a working agent's sessions get on top of any other session's (see src/main/agents). */
+export interface SessionExtras {
+  prompt: string
+  tools: SessionTools
+  /** Allow its permission prompts without asking, like auto-approve but for this session only. */
+  autonomous: boolean
 }
 
 function toolResultText(content: unknown): string {
@@ -317,6 +327,21 @@ export class SessionManager {
     for (const rt of this.runtimes.values()) this.closeProcess(rt)
   }
 
+  /**
+   * Set by the core. Asked whenever a process opens or a prompt comes up, so a session restored
+   * after a restart gets its extras too, and with their latest values.
+   */
+  extrasFor: (info: SessionInfo) => SessionExtras | null = () => null
+
+  /** Use another model or changed extras from the next turn on, in the same conversation. */
+  reconfigure(id: string, change: { model?: string; effort?: EffortLevel } = {}): void {
+    const rt = this.runtimes.get(id)
+    if (!rt) return
+    if (change.model) Object.assign(rt.info, { model: change.model, effort: change.effort })
+    rt.stale = true
+    this.emitSession(rt)
+  }
+
   /** False when the request is no longer pending (already answered, or gone). */
   respondApproval(id: string, requestId: string, decision: ApprovalDecision, message?: string): boolean {
     const rt = this.runtimes.get(id)
@@ -350,6 +375,8 @@ export class SessionManager {
 
   private sendTurn(rt: Runtime, text: string, images: ImageInput[] = []): void {
     clearTimeout(rt.idleTimer)
+    // Background tasks would die with the process, so while any run it keeps its old settings.
+    if (rt.stale && rt.q && !rt.turnActive && !rt.pending.size && !rt.tasks.size) this.closeProcess(rt)
     // The transcript keeps only the thumbnails; the full images go to Claude.
     this.upsert(rt, { kind: 'user', id: randomUUID(), text, images: images.length ? images.map((i) => i.thumb) : undefined })
     rt.turnActive = true
@@ -392,6 +419,7 @@ export class SessionManager {
   private openProcess(rt: Runtime): void {
     const input = new InputQueue()
     rt.input = input
+    rt.stale = false
     const canUseTool: CanUseTool = (toolName, toolInput, opts) =>
       new Promise<PermissionResult>((resolve) => {
         const requestId = opts.requestId || randomUUID()
@@ -410,7 +438,7 @@ export class SessionManager {
         }
         // Auto-approve: allow at once, but keep a record. Questions still need an answer, and prompts
         // forced by the user's own ask rules are still asked.
-        if (!isQuestion && this.autoApprove && !opts.matchedAskRule) {
+        if (!isQuestion && !opts.matchedAskRule && (this.autoApprove || this.extrasFor(rt.info)?.autonomous)) {
           this.upsert(rt, { ...approvalItem, resolved: 'auto' })
           resolve({ behavior: 'allow', updatedInput: toolInput })
           return
@@ -431,6 +459,7 @@ export class SessionManager {
 
     // The optimize step only rewrites a prompt; every other session can show files.
     const show = rt.info.kind !== 'optimize'
+    const extras = show ? this.extrasFor(rt.info) : null
     const q = this.runQuery({
       prompt: input,
       options: {
@@ -440,15 +469,15 @@ export class SessionManager {
         effort: rt.info.effort,
         resume: rt.info.sdkSessionId,
         settingSources: ['user', 'project', 'local'],
-        systemPrompt: show ? { type: 'preset', preset: 'claude_code', append: `${SHOW_FILES_PROMPT}\n\n${REFERENCES_PROMPT}` } : { type: 'preset', preset: 'claude_code' },
+        systemPrompt: show ? { type: 'preset', preset: 'claude_code', append: [SHOW_FILES_PROMPT, REFERENCES_PROMPT, extras?.prompt].filter(Boolean).join('\n\n') } : { type: 'preset', preset: 'claude_code' },
         pathToClaudeCodeExecutable: claudeExecutable(),
         includePartialMessages: true,
         forwardSubagentText: true,
         thinking: { type: 'adaptive', display: 'summarized' },
         permissionMode: 'default',
         canUseTool,
-        mcpServers: show ? { [SHOW_FILES_SERVER]: this.showFilesServer(rt), ...rt.tools?.mcpServers } : rt.tools?.mcpServers,
-        allowedTools: show ? [SHOW_FILES_TOOL, ...(rt.tools?.allowedTools ?? [])] : rt.tools?.allowedTools,
+        mcpServers: show ? { [SHOW_FILES_SERVER]: this.showFilesServer(rt), ...rt.tools?.mcpServers, ...extras?.tools.mcpServers } : rt.tools?.mcpServers,
+        allowedTools: show ? [SHOW_FILES_TOOL, ...(rt.tools?.allowedTools ?? []), ...(extras?.tools.allowedTools ?? [])] : rt.tools?.allowedTools,
         env: subscriptionEnv(process.env, { ...rt.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'symphony/0.1.0' }),
         settings: subscriptionSettings,
         stderr: (data) => console.error(`[claude ${rt.info.id.slice(0, 8)}]`, data.trimEnd())

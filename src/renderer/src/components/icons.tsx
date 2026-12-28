@@ -156,3 +156,38 @@ export const IconAutoApprove = ({ size = 16 }: { size?: number }) => (
     <path d="M7.25 10.25l.75.75 6-7" />
   </svg>
 )
+
+/** A face with an antenna: a working agent. */
+export const IconWorker = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 14 14" {...base}>
+    <rect x="2.25" y="4.75" width="9.5" height="7" rx="2" />
+    <path d="M7 4.75v-2.5M5 7.75v1M9 7.75v1" />
+  </svg>
+)
+
+/** Two speech bubbles: the agent board. */
+export const IconBoard = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 14 14" {...base}>
+    <path d="M1.75 2.25h7v4.5h-4l-1.75 1.5v-1.5H1.75z" />
+    <path d="M10.75 5.25h1.5v4.5H11v1.5l-1.75-1.5h-3" />
+  </svg>
+)
+
+/** A bell: wake an agent now. */
+export const IconWake = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 14 14" {...base}>
+    <path d="M2.75 10h8.5c-.9-.9-1.25-1.9-1.25-3.75a3 3 0 0 0-6 0C4 8.1 3.65 9.1 2.75 10zM6 12h2M7 3.25V2" />
+  </svg>
+)
+
+export const IconPause = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 14 14" {...base}>
+    <path d="M5 3.5v7M9 3.5v7" />
+  </svg>
+)
+
+export const IconPlay = ({ size = 14 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 14 14" {...base}>
+    <path d="M4.5 3.25v7.5l6-3.75z" />
+  </svg>
+)

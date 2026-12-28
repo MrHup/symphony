@@ -5,6 +5,7 @@ import {
   type AgentInfo,
   type AppSnapshot,
   type AssetRef,
+  type BoardPost,
   type ControlState,
   type EffortLevel,
   type GhAccounts,
@@ -27,7 +28,7 @@ import {
 
 export const api = window.symphony
 
-export type PanelKind = 'session' | 'agent' | 'diff' | 'claudemd' | 'login' | 'terminal' | 'usage' | 'loop' | 'remote' | 'folders' | 'pairing' | 'needs' | 'tool'
+export type PanelKind = 'session' | 'agent' | 'diff' | 'claudemd' | 'login' | 'terminal' | 'usage' | 'loop' | 'remote' | 'folders' | 'pairing' | 'needs' | 'tool' | 'worker' | 'board'
 
 export interface Panel {
   id: string
@@ -67,6 +68,8 @@ interface State {
   machineColors: Record<string, MachineColor>
   usage: UsageInfo | null
   loops: Record<string, LoopInfo>
+  /** Agent boards by machine ('local' for this one), once their panel was opened. */
+  boards: Record<string, BoardPost[]>
   autoApprove: boolean
   /** Remote machines (on an orchestrator). */
   machines: Record<string, MachineState>
@@ -110,6 +113,10 @@ interface State {
   openTerminal(projectId: string | null, machineId?: string): void
   /** Open the loop editor for a new loop on a machine (this one when machineId is unset). */
   newLoop(machineId?: string): void
+  /** Open the editor for a new working agent on a machine (this one when machineId is unset). */
+  newWorker(machineId?: string): void
+  /** Fetch a machine's agent board ('local' for this one). */
+  loadBoard(machine: string): Promise<void>
   /** Fetch a transcript once; `force` fetches it again (after a remote machine resyncs). */
   loadTranscript(sessionId: string, force?: boolean): Promise<void>
 }
@@ -155,7 +162,9 @@ const PANEL_SIZES: Record<PanelKind, { w: number; h: number }> = {
   folders: { w: 520, h: 560 },
   pairing: { w: 380, h: 300 },
   needs: { w: 460, h: 420 },
-  tool: { w: 600, h: 780 }
+  tool: { w: 600, h: 780 },
+  worker: { w: 580, h: 780 },
+  board: { w: 520, h: 640 }
 }
 
 let terminalCount = 0
@@ -207,6 +216,7 @@ export const useStore = create<State>((set, get) => ({
   machineColors: {},
   usage: null,
   loops: {},
+  boards: {},
   autoApprove: false,
   machines: {},
   notes: {},
@@ -327,6 +337,13 @@ export const useStore = create<State>((set, get) => ({
           return { loops: { ...s.loops, [e.loop.id]: e.loop }, waitingSince }
         })
         break
+      case 'board':
+        set((s) => {
+          const key = e.machineId ?? 'local'
+          const posts = s.boards[key]
+          return posts && !posts.some((p) => p.id === e.post.id) ? { boards: { ...s.boards, [key]: [...posts, e.post] } } : {}
+        })
+        break
       case 'autoApprove':
         set({ autoApprove: e.on })
         break
@@ -360,6 +377,8 @@ export const useStore = create<State>((set, get) => ({
                 return !!sessions[p.targetId]
               case 'agent':
                 return !!agents[p.targetId]
+              case 'worker':
+                return p.targetId.startsWith('new:') ? p.targetId.slice(4).split('#')[0] !== e.id : !!projects[p.targetId]
               case 'loop':
                 return p.targetId.startsWith('new:') ? p.targetId.slice(4).split('#')[0] !== e.id : !!loops[p.targetId]
               case 'diff':
@@ -369,6 +388,7 @@ export const useStore = create<State>((set, get) => ({
                 const where = p.targetId.split('#')[0]
                 return otherMachine(where) && (where === 'home' || splitMachine(where) !== null || !!projects[where])
               }
+              case 'board':
               case 'folders':
               case 'pairing':
               case 'login':
@@ -379,6 +399,7 @@ export const useStore = create<State>((set, get) => ({
           }
           return {
             machines: omit(s.machines, e.id),
+            boards: omit(s.boards, e.id),
             projects,
             sessions,
             loops,
@@ -475,6 +496,20 @@ export const useStore = create<State>((set, get) => ({
 
   newLoop(machineId) {
     get().openPanel('loop', `new:${machineId ?? 'local'}#${++terminalCount}`)
+  },
+
+  newWorker(machineId) {
+    get().openPanel('worker', `new:${machineId ?? 'local'}#${++terminalCount}`)
+  },
+
+  async loadBoard(machine) {
+    const posts = await api.boardList(machine === 'local' ? undefined : machine)
+    set((s) => {
+      // A post can arrive while the list is on its way.
+      const known = new Set(posts.map((p) => p.id))
+      const last = posts.at(-1)?.at ?? 0
+      return { boards: { ...s.boards, [machine]: [...posts, ...(s.boards[machine] ?? []).filter((p) => !known.has(p.id) && p.at >= last)] } }
+    })
   },
 
   openTerminal(projectId, machineId) {

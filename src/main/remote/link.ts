@@ -11,7 +11,7 @@ import type { createConnection as netConnection } from 'node:net'
 import { connect, type ConnectionOptions, type TLSSocket } from 'node:tls'
 import { WebSocket } from 'ws'
 import { ALPN_LINK, ALPN_PAIR, DEFAULT_PORT, LINK_METHODS, MAX_FILE_BYTES, MAX_FRAME_BYTES, PAIR_TTL_MS, PC_ONLY, PROTOCOL, REMOTE_TERM_PREFIX, type ByeReason, type Frame, type Hello } from '@shared/remote'
-import type { FolderListing, LinkState, LoopDecision, LoopDraft, LoopFolder, MachineHealth, MainEvent, RemoteStatus } from '@shared/types'
+import type { FolderListing, LinkState, LoopDecision, LoopDraft, LoopFolder, MachineHealth, MainEvent, RemoteStatus, WorkerDraft } from '@shared/types'
 import type { SymphonyCore } from '../core'
 import { isMac, isViewable, isWindows, keepAwake, readHealth } from '../platform'
 import { browse } from './mdns'
@@ -544,6 +544,12 @@ export class RemoteLink {
       case 'loopUpdate':
         await this.checkLoopFolders((args[method === 'loopCreate' ? 0 : 1] as LoopDraft).folders)
         break
+      case 'workerCreate': {
+        // Without a folder the agent gets one of its own, like a loop's temporary folders.
+        const draft = args[0] as WorkerDraft
+        if (draft.folder) args = [{ ...draft, folder: await this.insideShared(draft.folder) }]
+        break
+      }
       case 'loopStart':
         await this.checkLoopFolders(this.core.loops.list().find((l) => l.id === args[0])?.folders ?? [])
         break
@@ -594,6 +600,20 @@ export class RemoteLink {
         return audit(`loop ${method.slice(4).toLowerCase()}`, loop(args[0]))
       case 'loopDecide':
         return audit(`loop decision: ${(args[1] as LoopDecision).decision}`, loop(args[0]))
+      case 'workerCreate':
+        return audit('agent created', (args[0] as WorkerDraft).name)
+      case 'workerUpdate':
+        return audit('agent changed', this.projectName(args[0] as string))
+      case 'workerPause':
+        return audit(args[1] ? 'agent paused' : 'agent resumed', this.projectName(args[0] as string))
+      case 'workerWake':
+        return audit('agent woken', this.projectName(args[0] as string))
+      case 'workerTelegram':
+        return audit(args[1] ? 'agent connected to Telegram' : 'agent disconnected from Telegram', this.projectName(args[0] as string))
+      case 'workerTelegramCreate':
+        return audit('Telegram bot requested', this.projectName(args[0] as string))
+      case 'boardPost':
+        return audit('board message', first((args[0] as { text: string }).text))
       case 'ghLogin':
         return audit('GitHub sign-in started')
       case 'toolCall':

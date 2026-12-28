@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { NodeStatus } from '@shared/types'
 
-export type GlyphVariant = 'default' | 'hub' | 'failed' | 'optimize' | 'loop'
+export type GlyphVariant = 'default' | 'hub' | 'failed' | 'optimize' | 'loop' | 'worker'
 
 /**
  * The shape that carries a node's status:
@@ -10,6 +10,7 @@ export type GlyphVariant = 'default' | 'hub' | 'failed' | 'optimize' | 'loop'
  *   input     filled square in the signal color
  *   approval  filled diamond in the signal color
  *   finished  outline circle (the node itself fades to 40%)
+ * A working agent is a face: eyes closed while it sleeps, open while it works.
  * A machine color (--accent, set on the node) replaces the greys; the signal shapes and a failed ring keep theirs.
  * It shakes once, with a damped movement, each time it starts needing the user.
  */
@@ -37,6 +38,19 @@ export function Glyph({ status, size, variant = 'default' }: { status: NodeStatu
   } else if (status === 'approval') {
     const d = r * 1.18
     shape = <path className="shape" d={`M ${c} ${c - d} L ${c + d} ${c} L ${c} ${c + d} L ${c - d} ${c} Z`} fill="var(--signal)" strokeLinejoin="round" />
+  } else if (variant === 'worker') {
+    const awake = status === 'working'
+    const eye = r * 0.38
+    const lid = r * 0.2
+    const color = tone(awake ? 'var(--bone)' : 'var(--grey-2)')
+    shape = (
+      <>
+        <circle className="shape" cx={c} cy={c} r={r - stroke / 2} fill="none" stroke={color} strokeWidth={stroke} />
+        {[c - eye, c + eye].map((x) =>
+          awake ? <circle key={x} cx={x} cy={c - r * 0.05} r={r * 0.16} fill={color} /> : <line key={x} x1={x - lid} y1={c + r * 0.05} x2={x + lid} y2={c + r * 0.05} stroke={color} strokeWidth={1} strokeLinecap="round" />
+        )}
+      </>
+    )
   } else if (status === 'finished') {
     shape = <circle className="shape" cx={c} cy={c} r={r - stroke / 2} fill="none" stroke={tone('var(--bone)')} strokeWidth={stroke} />
   } else if (variant === 'failed') {

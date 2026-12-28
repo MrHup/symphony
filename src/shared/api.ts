@@ -3,6 +3,7 @@ import type {
   AppSnapshot,
   ApprovalDecision,
   AuditEntry,
+  BoardPost,
   FolderListing,
   GitFileDiff,
   GitFileStat,
@@ -21,6 +22,7 @@ import type {
   ReferenceFile,
   RemoteStatus,
   TranscriptItem,
+  WorkerDraft,
   Workspace
 } from './types'
 
@@ -109,6 +111,20 @@ export interface InvokeApi {
   loopFiles(id: string, folderId: string): Promise<LoopFile[]>
   /** Opens a file from a loop folder in this machine's default app (viewable types only). Returns an error or null. */
   loopOpenFile(id: string, folderId: string, path: string): Promise<string | null>
+  /** A working agent: a project with a role, its own Telegram bot and a schedule. */
+  workerCreate(draft: WorkerDraft, machineId?: string): Promise<Project>
+  workerUpdate(projectId: string, draft: WorkerDraft): Promise<Project>
+  workerPause(projectId: string, paused: boolean): Promise<void>
+  /** Wake it now, as if its schedule had. */
+  workerWake(projectId: string): Promise<void>
+  /** Connects the bot of a BotFather token, or disconnects the agent from Telegram with null. */
+  workerTelegram(projectId: string, token: string | null): Promise<void>
+  /** Lets an agent already on Telegram create this one's bot; the agent then shows the link to open. */
+  workerTelegramCreate(projectId: string): Promise<void>
+  /** The machine's agent board, oldest first. */
+  boardList(machineId?: string): Promise<BoardPost[]>
+  /** Write on the board as yourself; `to` is an agent's project id, or null for everyone. */
+  boardPost(post: { to: string | null; text: string }, machineId?: string): Promise<void>
   /**
    * A stored file as a data URL, for viewing. `ownerId` is the session or loop it belongs to (it
    * says which machine has it); a remote file is fetched once and kept here.
@@ -206,6 +222,14 @@ export const INVOKE_METHODS: (keyof InvokeApi)[] = [
   'loopDecide',
   'loopFiles',
   'loopOpenFile',
+  'workerCreate',
+  'workerUpdate',
+  'workerPause',
+  'workerWake',
+  'workerTelegram',
+  'workerTelegramCreate',
+  'boardList',
+  'boardPost',
   'asset',
   'openAsset',
   'setAutoApprove',

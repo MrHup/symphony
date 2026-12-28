@@ -1,7 +1,7 @@
 import type { MachineState, NodeStatus } from '@shared/types'
 import { api, claimForWorkspace, clock, machineName, machineUp, useLock, useStore } from '../store'
 import { Glyph } from './Glyph'
-import { IconAutoApprove, IconBattery, IconFolder, IconLoop, IconTerminal } from './icons'
+import { IconAutoApprove, IconBattery, IconBoard, IconFolder, IconLoop, IconTerminal, IconWorker } from './icons'
 
 const PLATFORM: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
 
@@ -66,12 +66,13 @@ function AutoApproveToggle({ on, name, machineId, lock }: { on: boolean; name: s
   )
 }
 
-/** The machine-level actions: auto-approve, a new loop, adding a project folder, a terminal in the home folder. */
+/** The machine-level actions: auto-approve, a new loop or working agent, the agent board, adding a project folder, a terminal in the home folder. */
 function MachineActions({ machine, name }: { machine?: MachineState; name: string }) {
   const machineId = machine?.id
   const lock = useLock(machineId)
   const localAutoApprove = useStore((s) => s.autoApprove)
   const terminals = !machine || machine.terminals
+  const hasWorkers = useStore((s) => Object.values(s.projects).some((p) => p.worker && p.machineId === machineId))
   return (
     <div className="machine-actions">
       <AutoApproveToggle on={machine ? machine.autoApprove : localAutoApprove} name={name} machineId={machineId} lock={lock} />
@@ -79,6 +80,14 @@ function MachineActions({ machine, name }: { machine?: MachineState; name: strin
       <button className="icon-btn" disabled={!!lock} title={lock ?? `New loop on ${name}`} onClick={() => useStore.getState().newLoop(machineId)}>
         <IconLoop />
       </button>
+      <button className="icon-btn" disabled={!!lock} title={lock ?? `New working agent on ${name}: it answers on Telegram and wakes on a schedule`} onClick={() => useStore.getState().newWorker(machineId)}>
+        <IconWorker />
+      </button>
+      {hasWorkers && (
+        <button className="icon-btn" title={`Agent board: what the agents on ${name} tell each other`} onClick={() => useStore.getState().openPanel('board', machineId ?? 'local')}>
+          <IconBoard />
+        </button>
+      )}
       {/* This PC's folder picker, or a remote machine's shared folders. */}
       <button
         className="icon-btn"

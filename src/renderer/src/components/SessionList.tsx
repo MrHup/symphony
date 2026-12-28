@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { EFFORT_LABELS, type AgentInfo, type LoopInfo, type NodeStatus, type Project, type SessionInfo } from '@shared/types'
+import { EFFORT_LABELS, type AgentInfo, type LoopInfo, type NodeStatus, type Project, type SessionInfo, type WorkerInfo } from '@shared/types'
+import { describeTime } from '@shared/schedule'
 import { api, clock, inWorkspace, lockReason, loopStatus, machineUp, rollup, sessionWorkspace, useLock, useModelLabel, useStore } from '../store'
 import { uploadReferences, useFileDrop } from '../references'
 import { cleanError } from './Composer'
 import { Glyph, statusLabel } from './Glyph'
-import { IconChevron, IconDoc, IconNote, IconOpenFolder, IconPlus, IconTerminal, IconTrash } from './icons'
+import { IconChevron, IconDoc, IconNote, IconOpenFolder, IconPause, IconPencil, IconPlay, IconPlus, IconSend, IconTerminal, IconTrash, IconWake } from './icons'
 import { MachineTag, useTint } from './Machines'
 import { createNote, NotesSection } from './Notes'
 
@@ -67,7 +68,7 @@ function AgentRow({ agent, offline, machineId }: { agent: AgentInfo; offline: bo
 }
 
 /** One session: its status, title, model and GitHub identity, the machine it runs on, and its subagents while they run. */
-function SessionRow({ session, agents, offline, nested }: { session: SessionInfo; agents: AgentInfo[]; offline: boolean; nested?: boolean }) {
+function SessionRow({ session, agents, offline, nested, main }: { session: SessionInfo; agents: AgentInfo[]; offline: boolean; nested?: boolean; main?: boolean }) {
   const model = useModelLabel(session.model, session.machineId)
   const tint = useTint(session.machineId)
   const status = shown(session.status, offline)
@@ -91,6 +92,7 @@ function SessionRow({ session, agents, offline, nested }: { session: SessionInfo
           <span className="row-title">{session.title.split('\n')[0]}</span>
           <span className="row-sub">
             {optimize ? <span className="mono">/optimize-prompt</span> : <span>{session.effort ? `${model} · ${EFFORT_LABELS[session.effort].toLowerCase()}` : model}</span>}
+            {main && <span title="Telegram messages, wakes and board messages arrive in this session">main chat</span>}
             {session.kind === 'config' && <span>config change</span>}
             {session.identity && <span className={`identity${session.identity.login ? '' : ' is-none'}`}>{session.identity.login ? `@${session.identity.login}` : 'no GitHub account'}</span>}
           </span>
@@ -105,12 +107,12 @@ function SessionRow({ session, agents, offline, nested }: { session: SessionInfo
   )
 }
 
-function SessionRows({ sessions, agents, nested }: { sessions: SessionInfo[]; agents: Map<string, AgentInfo[]>; nested?: boolean }) {
+function SessionRows({ sessions, agents, nested, mainId }: { sessions: SessionInfo[]; agents: Map<string, AgentInfo[]>; nested?: boolean; mainId?: string }) {
   const offline = useOffline()
   return (
     <>
       {sessions.map((x) => (
-        <SessionRow key={x.id} session={x} agents={agents.get(x.id) ?? []} offline={offline(x.machineId)} nested={nested} />
+        <SessionRow key={x.id} session={x} agents={agents.get(x.id) ?? []} offline={offline(x.machineId)} nested={nested} main={x.id === mainId} />
       ))}
     </>
   )
@@ -128,15 +130,60 @@ function GroupFold({ open, onToggle, children, title }: { open: boolean; onToggl
   )
 }
 
+/** What a working agent is up to between turns: its bot, and when it wakes next. Opens its editor where something is left to do. */
+function WorkerLine({ project, worker }: { project: Project; worker: WorkerInfo }) {
+  const t = worker.telegram
+  const next = Math.min(...worker.wakes.map((w) => w.next))
+  const edit = () => useStore.getState().openPanel('worker', project.id)
+  return (
+    <span className="worker-line">
+      {worker.paused ? (
+        <span>paused</span>
+      ) : t.state === 'online' ? (
+        <span>@{t.bot}</span>
+      ) : t.state === 'connecting' ? (
+        <span>connecting</span>
+      ) : (
+        <button className={t.state === 'unpaired' || t.state === 'creating' ? 'is-waiting' : ''} title={t.error} onClick={edit}>
+          {t.state === 'unpaired' ? 'say hello on Telegram' : t.state === 'creating' ? 'finish its bot in Telegram' : t.state === 'error' ? 'Telegram error' : 'add Telegram'}
+        </button>
+      )}
+      {!worker.paused && Number.isFinite(next) && <span>wakes {describeTime(next)}</span>}
+    </span>
+  )
+}
+
+/** The actions only a working agent has. */
+function WorkerActions({ project, worker, lock, onError }: { project: Project; worker: WorkerInfo; lock: string | null; onError: (message: string) => void }) {
+  const run = (call: Promise<void>) => void call.catch((err) => onError(cleanError(err)))
+  return (
+    <>
+      <button className="icon-btn" title={lock ?? 'Wake it now'} disabled={!!lock || worker.paused} onClick={() => run(api.workerWake(project.id))}>
+        <IconWake />
+      </button>
+      <button className="icon-btn" title={lock ?? (worker.paused ? 'Resume' : 'Pause: its bot goes offline and nothing wakes it')} disabled={!!lock} onClick={() => run(api.workerPause(project.id, !worker.paused))}>
+        {worker.paused ? <IconPlay /> : <IconPause />}
+      </button>
+      <button className="icon-btn" title="Role, model, schedule and Telegram" onClick={() => useStore.getState().openPanel('worker', project.id)}>
+        <IconPencil size={13} />
+      </button>
+    </>
+  )
+}
+
 /**
  * A project: its header carries the project's actions (changes, CLAUDE.md, folder, terminal,
  * remove, New session) and takes dropped files for .claude-references; its sessions follow, newest first.
+ * A working agent is a project too, with its own actions and its main chat first.
  */
 function ProjectGroup({ project, sessions, agents }: { project: Project; sessions: SessionInfo[]; agents: Map<string, AgentInfo[]> }) {
   const stats = useStore((s) => s.git[project.id])
   const machine = useStore((s) => (project.machineId ? s.machines[project.machineId] : undefined))
   const lock = useLock(project.machineId)
   const tint = useTint(project.machineId)
+  const worker = project.worker
+  const main = worker && sessions.find((x) => x.id === worker.sessionId)
+  if (main) sessions = [main, ...sessions.filter((x) => x !== main)]
   const offline = !!project.machineId && !machineUp(machine)
   const [open, setOpen] = useState(true)
   const [all, setAll] = useState(false)
@@ -167,7 +214,7 @@ function ProjectGroup({ project, sessions, agents }: { project: Project; session
   })
 
   let finished = 0
-  const short = sessions.filter((x) => x.status !== 'finished' || finished++ < FINISHED_SHOWN)
+  const short = sessions.filter((x) => x === main || x.status !== 'finished' || finished++ < FINISHED_SHOWN)
   const hidden = sessions.length - short.length
   const visible = all ? sessions : short
 
@@ -182,15 +229,20 @@ function ProjectGroup({ project, sessions, agents }: { project: Project; session
         }}
       >
         <GroupFold open={open} onToggle={() => setOpen((o) => !o)}>
-          <Glyph status={status} size={14} />
+          <Glyph status={status} size={worker ? 16 : 14} variant={worker ? 'worker' : 'default'} />
           <span className="group-title">{project.name}</span>
         </GroupFold>
         <MachineTag machineId={project.machineId} />
-        <span className="group-path" title={project.path}>
-          {project.path}
-        </span>
+        {worker ? (
+          <WorkerLine project={project} worker={worker} />
+        ) : (
+          <span className="group-path" title={project.path}>
+            {project.path}
+          </span>
+        )}
         <span className="spacer" />
         <div className="group-actions">
+          {worker && <WorkerActions project={project} worker={worker} lock={lock} onError={showNote} />}
           {stats?.isRepo !== false && (
             <button className={`diff-counts${clean ? ' is-clean' : ''}`} title="Branch and uncommitted changes" onClick={() => useStore.getState().openPanel('diff', project.id)}>
               {stats?.branch && <span className="branch">{stats.branch}</span>}
@@ -213,23 +265,30 @@ function ProjectGroup({ project, sessions, agents }: { project: Project; session
           )}
           <button
             className="icon-btn reveal"
-            title={busy ? 'Remove from Symphony (once no session is running)' : 'Remove from Symphony (the folder is not touched)'}
+            title={busy ? 'Remove from Symphony (once no session is running)' : `Remove from Symphony (the folder is not touched)${worker ? '. Its bot goes offline' : ''}`}
             disabled={busy || !!lock}
             onClick={() => void api.removeProject(project.id)}
           >
             <IconTrash />
           </button>
-          <button ref={newButton} className="btn small" disabled={!!lock} title={lock ?? `New session in ${project.name}`} onClick={(e) => openComposer(project.id, e.currentTarget)}>
-            <IconPlus size={12} />
-            New session
-          </button>
+          {main ? (
+            <button ref={newButton} className="btn small" title={`Open ${project.name}'s main chat (right-click the header for a separate session)`} onClick={() => useStore.getState().openPanel('session', main.id)}>
+              <IconSend size={12} />
+              Message
+            </button>
+          ) : (
+            <button ref={newButton} className="btn small" disabled={!!lock} title={lock ?? (worker ? `Start ${project.name}'s main chat` : `New session in ${project.name}`)} onClick={(e) => openComposer(project.id, e.currentTarget)}>
+              {worker ? <IconSend size={12} /> : <IconPlus size={12} />}
+              {worker ? 'Message' : 'New session'}
+            </button>
+          )}
         </div>
       </header>
       {dropNote && <div className="group-note">{dropNote}</div>}
       {open ? (
         <div className="rows">
-          {!sessions.length && <div className="rows-empty">No sessions yet. New session, or right-click the project.</div>}
-          <SessionRows sessions={visible} agents={agents} />
+          {!sessions.length && <div className="rows-empty">{worker ? 'Asleep. A Telegram message, its schedule or the agent board wakes it, or Message it here.' : 'No sessions yet. New session, or right-click the project.'}</div>}
+          <SessionRows sessions={visible} agents={agents} mainId={main?.id} />
           {hidden > 0 && (
             <button className="rows-more" onClick={() => setAll((a) => !a)}>
               {all ? 'Show fewer' : `Show ${hidden} earlier`}
@@ -396,7 +455,7 @@ export function SessionList() {
           <NotesSection notes={view.notes} />
           {!view.projects.length && (
             <div className="empty-hint">
-              <strong>Add a project folder</strong> with the folder button under This PC in the sidebar, or drop one anywhere. Then start a session with New session on the project.
+              <strong>Add a project folder</strong> with the folder button under This PC in the sidebar, or drop one anywhere. Then start a session with New session on the project. Or make a <strong>working agent</strong> with the button next to it: it has a name, a role and a schedule, and talks to you on Telegram.
             </div>
           )}
           {view.projects.map((p) => (

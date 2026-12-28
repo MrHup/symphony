@@ -522,6 +522,8 @@ export class Orchestrator {
     const snap = m.mirror.snapshot
     switch (method) {
       case 'addProject':
+      case 'workerCreate':
+      case 'workerUpdate':
         return value ? m.mirror.project(value as Project) : value
       case 'loopCreate':
       case 'loopUpdate':

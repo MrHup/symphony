@@ -10,6 +10,7 @@ import type { InvokeApi } from '@shared/api'
 import { READ_METHODS } from '@shared/remote'
 import { USER_HUB_ID, WORKSPACE_NAME_MAX, withExtraModels, type AppSnapshot, type ControlState, type EffortLevel, type ImageInput, type UsageInfo, type GhAccounts, type GitStats, type McpInfo, type MainEvent, type ModelOption, type Note, type Point, type Project, type SkillInfo } from '@shared/types'
 import { dictationLanguage, inspect, isProjectScoped, projectSkills, readClaudeMd, readUsage, toMcpInfo, userSkills, writeClaudeMd } from './claudeConfig'
+import { WorkerManager } from './agents'
 import { TerminalManager } from './terminals'
 import { LoopManager } from './loops'
 import { commitStaged, getFileDiff, getStats, listBranches, remoteHost, stage, switchBranch, unstage } from './git'
@@ -39,6 +40,7 @@ export class SymphonyCore {
   readonly sessions: SessionManager
   readonly terminals: TerminalManager
   readonly loops: LoopManager
+  readonly workers: WorkerManager
   readonly tools: ToolManager
   /** Files shown in sessions (and, on an orchestrator, fetched from remote machines). */
   readonly assets: AssetStore
@@ -77,6 +79,16 @@ export class SymphonyCore {
       identityFor: (cwd) => this.identityFor(cwd),
       defaultModel: () => this.state.defaultModel
     })
+    this.workers = new WorkerManager({
+      sessions: this.sessions,
+      projects: () => this.state.projects,
+      add: (p) => this.insertProject(p),
+      save: () => this.persist(),
+      emit: (e) => this.emit(e),
+      on: (l) => this.on(l),
+      identityFor: (cwd) => this.identityFor(cwd),
+      effortFor: (model, effort) => this.effortFor(model, effort)
+    })
     this.tools = new ToolManager({
       sessions: this.sessions,
       emit: (e) => this.emit(e),
@@ -95,6 +107,7 @@ export class SymphonyCore {
     this.state = loadState()
     this.sessions.restore(this.state.sessions)
     this.loops.restore(this.state.loops, this.state.projects)
+    this.workers.start()
     this.tools.start()
     void this.refreshGh()
     void this.gitLoop()
@@ -112,6 +125,7 @@ export class SymphonyCore {
   shutdown(): void {
     for (const t of this.timers) clearInterval(t)
     clearTimeout(this.releaseTimer)
+    this.workers.shutdown()
     this.persist()
     this.tools.shutdown()
     this.sessions.closeAll()
@@ -341,10 +355,16 @@ export class SymphonyCore {
       if (!path) return null
     }
     if (!existsSync(path) || !statSync(path).isDirectory()) return null
-    const existing = this.state.projects.find((p) => samePath(p.path, path!))
+    // A working agent in the same folder is something else than the folder's own project.
+    const existing = this.state.projects.find((p) => !p.worker && samePath(p.path, path!))
     if (existing) return existing
     const n = this.state.projects.length
     const p: Project = { id: randomUUID(), path, name: basename(path), position: { x: 260 + (n % 3) * 560, y: -160 + Math.floor(n / 3) * 420 } }
+    this.insertProject(p)
+    return p
+  }
+
+  private insertProject(p: Project): void {
     this.state.projects.push(p)
     this.state.workspaces.of[p.id] = this.state.workspaces.active
     saveState(this.state)
@@ -352,7 +372,6 @@ export class SymphonyCore {
     this.emit({ type: 'project', project: p })
     void this.refreshGit(p)
     void this.refreshProjectConfig(p)
-    return p
   }
 
   private async identityFor(cwd: string) {
@@ -470,6 +489,7 @@ export class SymphonyCore {
         delete this.state.workspaces.of[id]
         this.projectConfig.delete(id)
         this.gitStats.delete(id)
+        this.workers.removed(id)
         saveState(this.state)
         this.emit({ type: 'projectRemoved', id })
         this.emitConfig()
@@ -615,6 +635,14 @@ export class SymphonyCore {
       loopDecide: (id, decision) => loops.decide(id, decision),
       loopFiles: (id, folderId) => loops.files(id, folderId),
       loopOpenFile: async (id, folderId, path) => this.adapters.openFile(loops.filePath(id, folderId, path)),
+      workerCreate: async (draft) => this.workers.create(draft),
+      workerUpdate: async (id, draft) => this.workers.update(id, draft),
+      workerPause: async (id, paused) => this.workers.pause(id, paused),
+      workerWake: async (id) => this.workers.wake(id),
+      workerTelegram: (id, token) => this.workers.telegram(id, token),
+      workerTelegramCreate: (id) => this.workers.createBot(id),
+      boardList: async () => this.workers.boardList(),
+      boardPost: async ({ to, text }) => this.workers.boardPost(to, text),
       asset: (_ownerId, assetId) => this.assets.dataUrl(assetId),
       openAsset: async (_ownerId, assetId) => {
         const path = this.assets.path(assetId)
